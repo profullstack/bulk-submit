@@ -1,0 +1,93 @@
+{
+  "name": "@profullstack/bulk-submit",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Paste N domains, everything runs and publishes itself: validate (DNS, HTTPS, parked, SSRF, duplicates), scan (ThreatCrush reputation, adult, noindex), enrich (metadata, manifest, feeds, favicon, screenshots, one c0mpute-first AI call) and publish (site adapter + IndexNow). Hono/Next routes, SSE progress, paste UI, CLI and MCP tools.",
+  "keywords": [
+    "directory",
+    "submission",
+    "bulk",
+    "metadata",
+    "screenshot",
+    "c0mpute",
+    "indexnow",
+    "hono",
+    "nextjs",
+    "mcp"
+  ],
+  "license": "MIT",
+  "author": "Profullstack, LLC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/profullstack/bulk-submit.git"
+  },
+  "homepage": "https://github.com/profullstack/bulk-submit#readme",
+  "bugs": {
+    "url": "https://github.com/profullstack/bulk-submit/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./hono": {
+      "types": "./index.d.ts",
+      "import": "./src/hono.js"
+    },
+    "./next": {
+      "types": "./index.d.ts",
+      "import": "./src/next.js"
+    },
+    "./ui": {
+      "types": "./index.d.ts",
+      "import": "./src/ui.js"
+    },
+    "./mcp": {
+      "types": "./index.d.ts",
+      "import": "./src/mcp.js"
+    },
+    "./store": {
+      "types": "./index.d.ts",
+      "import": "./src/store.js"
+    },
+    "./intake": {
+      "types": "./index.d.ts",
+      "import": "./src/intake.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./index.d.ts",
+  "bin": {
+    "bulk-submit": "bin/bulk-submit.js"
+  },
+  "files": [
+    "src",
+    "bin",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:e2e": "BULK_SUBMIT_E2E=1 vitest run test/e2e.test.js"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "^0.3.3",
+    "@profullstack/scraper-daemon": "^0.4.0"
+  },
+  "peerDependencies": {
+    "playwright": ">=1.40"
+  },
+  "peerDependenciesMeta": {
+    "playwright": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.34.6"
+}

@@ -307,6 +307,8 @@ export interface HandlerOptions {
   basePath?: string;
   /** Origin used in statusUrl/streamUrl, e.g. "https://pit.world". Default: x-forwarded-proto/host, else the request URL. */
   publicOrigin?: string;
+  /** Header holding the client IP when behind Cloudflare/Fly, e.g. "cf-connecting-ip". Default: X-Real-IP, else the last X-Forwarded-For entry. */
+  ipHeader?: string;
   identify?: (req: Request) => Who | null | Promise<Who | null>;
   worker?: boolean;
   page?: boolean | PageOptions;
@@ -314,7 +316,7 @@ export interface HandlerOptions {
   streamPollMs?: number;
 }
 export declare function createHandler(bulk: BulkSubmit, opts?: HandlerOptions): (request: Request) => Promise<Response | null>;
-export declare function clientIp(request: Request): string | null;
+export declare function clientIp(request: Request, ipHeader?: string): string | null;
 export declare function mountHono<T extends { all(path: string, handler: (c: any) => any): any }>(app: T, bulk: BulkSubmit, opts?: HandlerOptions): T;
 export declare function fetchHandler(bulk: BulkSubmit, opts?: HandlerOptions): (request: Request) => Promise<Response>;
 export declare function nextRoute(bulk: BulkSubmit, opts?: HandlerOptions): { GET: (req: Request) => Promise<Response>; POST: (req: Request) => Promise<Response> };

@@ -13,10 +13,18 @@ const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 
 /** The caller's IP from the usual proxy headers (first hop of X-Forwarded-For). */
-export function clientIp(request) {
+/**
+ * The client IP for rate limits. Only headers our own proxy sets can be trusted:
+ * a client can send CF-Connecting-IP or a leading X-Forwarded-For entry itself.
+ * Default: X-Real-IP (set and overwritten by Caddy/nginx), else the LAST
+ * X-Forwarded-For entry (appended by the nearest proxy). Behind Cloudflare or Fly,
+ * pass ipHeader: 'cf-connecting-ip' / 'fly-client-ip' explicitly.
+ */
+export function clientIp(request, ipHeader) {
   const h = request.headers;
+  if (ipHeader) return h.get(ipHeader)?.split(',')[0].trim() || null;
   const xff = h.get('x-forwarded-for');
-  return h.get('cf-connecting-ip') || h.get('fly-client-ip') || (xff ? xff.split(',')[0].trim() : null) || h.get('x-real-ip') || null;
+  return h.get('x-real-ip')?.trim() || (xff ? xff.split(',').map((s) => s.trim()).filter(Boolean).pop() : null) || null;
 }
 
 async function readBlob(request) {
@@ -60,7 +68,7 @@ export function createHandler(bulk, opts = {}) {
   const base = (opts.basePath ?? '/api/submit/bulk').replace(/\/$/, '');
   const maxBody = opts.maxBodyBytes ?? 2_000_000;
   const pollMs = opts.streamPollMs ?? 1000;
-  const identify = opts.identify ?? ((req) => ({ account: null, ip: clientIp(req) }));
+  const identify = opts.identify ?? ((req) => ({ account: null, ip: clientIp(req, opts.ipHeader) }));
   const wantPage = opts.page !== false;
 
   return async function handle(request) {

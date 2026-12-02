@@ -13,7 +13,7 @@ describe('HTTP handler', () => {
     const h = createHandler(bulk, { streamPollMs: 20 });
     expect(await h(new Request('https://site.test/other'))).toBeNull();
 
-    const res = await h(new Request('https://site.test/api/submit/bulk', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.5, 10.0.0.1' }, body: JSON.stringify({ domains: 'acme.dev\nnope' }) }));
+    const res = await h(new Request('https://site.test/api/submit/bulk', { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7, 10.0.0.1', 'x-real-ip': '203.0.113.5' }, body: JSON.stringify({ domains: 'acme.dev\nnope' }) }));
     expect(res.status).toBe(202);
     const j = await res.json();
     expect(j).toMatchObject({ accepted: 1, rejected: [{ input: 'nope', reason: 'not a public domain (no TLD)' }], statusUrl: `https://site.test/api/submit/bulk/${j.batchId}` });
@@ -76,5 +76,13 @@ describe('MCP tools', () => {
     expect(viaProxy.statusUrl).toBe(`https://pit.world/api/submit/bulk/${viaProxy.batchId}`);
     const pinned = await (await createHandler(make(), { publicOrigin: 'https://saasrow.com/' })(req())).json();
     expect(pinned.streamUrl).toBe(`https://saasrow.com/api/submit/bulk/${pinned.batchId}?stream=1`);
+  });
+
+  it('ignores client-sent CF-Connecting-IP and leading X-Forwarded-For unless ipHeader opts in', async () => {
+    const { clientIp } = await import('../src/http.js');
+    const spoof = new Request('https://site.test/', { headers: { 'cf-connecting-ip': '1.2.3.4', 'x-forwarded-for': '5.6.7.8, 203.0.113.9' } });
+    expect(clientIp(spoof)).toBe('203.0.113.9');
+    expect(clientIp(spoof, 'cf-connecting-ip')).toBe('1.2.3.4');
+    expect(clientIp(new Request('https://site.test/', { headers: { 'x-real-ip': '203.0.113.2', 'cf-connecting-ip': '1.2.3.4' } }))).toBe('203.0.113.2');
   });
 });

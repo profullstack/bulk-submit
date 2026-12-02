@@ -47,6 +47,15 @@ async function readBlob(request) {
  * @param {number} [opts.maxBodyBytes]  default 2 MB
  * @param {number} [opts.streamPollMs]  default 1000
  */
+/** The origin clients reach us on: an explicit option, else the proxy's forwarded headers, else the request. */
+function publicOrigin(request, url, configured) {
+  if (configured) return String(configured).replace(/\/$/, '');
+  const h = (n) => request.headers.get(n)?.split(',')[0].trim();
+  const proto = h('x-forwarded-proto');
+  const host = h('x-forwarded-host') ?? url.host;
+  return /^https?$/.test(proto ?? '') ? `${proto}://${host}` : url.origin;
+}
+
 export function createHandler(bulk, opts = {}) {
   const base = (opts.basePath ?? '/api/submit/bulk').replace(/\/$/, '');
   const maxBody = opts.maxBodyBytes ?? 2_000_000;
@@ -56,6 +65,7 @@ export function createHandler(bulk, opts = {}) {
 
   return async function handle(request) {
     const url = new URL(request.url);
+    const origin = publicOrigin(request, url, opts.publicOrigin);
     const path = url.pathname.replace(/\/$/, '');
     if (path !== base && !path.startsWith(`${base}/`)) return null;
     if (opts.worker !== false) bulk.start();
@@ -70,7 +80,7 @@ export function createHandler(bulk, opts = {}) {
       if (blob == null || (typeof blob === 'string' && blob.length > maxBody)) return json({ error: 'bad_request', detail: 'send { "domains": "..." } as JSON, a text/plain body, or a form field named domains' }, 400);
       try {
         const r = await bulk.submit(blob, { account: who.account ?? null, ip: who.ip ?? clientIp(request) });
-        return json({ ...r, rejected: r.rejected.slice(0, 200), statusUrl: `${url.origin}${base}/${r.batchId}`, streamUrl: `${url.origin}${base}/${r.batchId}?stream=1` }, 202);
+        return json({ ...r, rejected: r.rejected.slice(0, 200), statusUrl: `${origin}${base}/${r.batchId}`, streamUrl: `${origin}${base}/${r.batchId}?stream=1` }, 202);
       } catch (err) {
         if (err instanceof LimitError) return json({ error: err.status === 429 ? 'rate_limited' : err.status === 401 ? 'unauthorized' : 'bad_request', detail: err.message, ...(err.rejected ? { rejected: err.rejected.slice(0, 200) } : {}) }, err.status, err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {});
         throw err;

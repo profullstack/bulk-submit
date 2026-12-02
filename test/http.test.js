@@ -68,4 +68,13 @@ describe('MCP tools', () => {
     expect((await callTool(tools, 'batch_status', { batchId: 'nope' })).isError).toBe(true);
     await bulk.stop();
   });
+
+  it('builds status links from x-forwarded-proto/host behind a TLS proxy, or from publicOrigin', async () => {
+    const body = JSON.stringify({ domains: 'acme.dev' });
+    const req = (headers = {}) => new Request('http://127.0.0.1:3000/api/submit/bulk', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
+    const viaProxy = await (await createHandler(make())(req({ 'x-forwarded-proto': 'https', 'x-forwarded-host': 'pit.world' }))).json();
+    expect(viaProxy.statusUrl).toBe(`https://pit.world/api/submit/bulk/${viaProxy.batchId}`);
+    const pinned = await (await createHandler(make(), { publicOrigin: 'https://saasrow.com/' })(req())).json();
+    expect(pinned.streamUrl).toBe(`https://saasrow.com/api/submit/bulk/${pinned.batchId}?stream=1`);
+  });
 });

@@ -305,6 +305,8 @@ export declare function pgStore(query: (sql: string, params?: unknown[]) => Prom
 
 export interface HandlerOptions {
   basePath?: string;
+  /** Origin used in statusUrl/streamUrl, e.g. "https://pit.world". Default: x-forwarded-proto/host, else the request URL. */
+  publicOrigin?: string;
   identify?: (req: Request) => Who | null | Promise<Who | null>;
   worker?: boolean;
   page?: boolean | PageOptions;

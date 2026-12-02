@@ -89,4 +89,11 @@ describe('createPageFetcher SSRF guard (real fetcher, fake DNS)', () => {
     });
     await expect(f.page('https://evil.test-ssrf.com/')).rejects.toMatchObject({ code: 'blocked' });
   });
+
+  it('accepts valid HTML5 that omits html/head/body/title when served as text/html (danluu.com shape)', async () => {
+    const bare = '<style>body{max-width:40em}</style><meta name=viewport content="width=device-width"><ul><li><a href=/a/>Post</a></ul>';
+    const { bulk } = engine({ 'https://bare.dev/': page(bare) });
+    const s = await run(bulk, 'bare.dev');
+    expect(s.items[0].stages.validate.status).not.toBe('fail');
+  });
 });

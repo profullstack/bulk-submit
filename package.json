@@ -1,6 +1,6 @@
 {
   "name": "@profullstack/bulk-submit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Paste N domains, everything runs and publishes itself: validate (DNS, HTTPS, parked, SSRF, duplicates), scan (ThreatCrush reputation, adult, noindex), enrich (metadata, manifest, feeds, favicon, screenshots, one c0mpute-first AI call) and publish (site adapter + IndexNow). Hono/Next routes, SSE progress, paste UI, CLI and MCP tools.",
   "keywords": [

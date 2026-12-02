@@ -178,7 +178,11 @@ export function createBulkSubmit(opts) {
     if (final.protocol !== 'https:') throw new Rejection(`redirects to plain HTTP (${page.url})`);
     const type = page.headers['content-type'] ?? '';
     if (type && !/html/i.test(type)) throw new Rejection(`homepage is not HTML (${type.split(';')[0]})`);
-    if (!/<html|<head|<body|<title/i.test(page.text.slice(0, 50_000))) throw new Rejection('homepage is not an HTML document');
+    // HTML5 lets a page omit <html>, <head>, <body> and <title> (danluu.com does), so when the
+    // server says text/html any markup will do; the strict sniff is only for a missing type.
+    const head = page.text.slice(0, 50_000);
+    const looksHtml = type ? /<!doctype|<[a-z][a-z0-9-]*[\s>\/]/i.test(head) : /<!doctype html|<html|<head|<body|<title/i.test(head);
+    if (!looksHtml) throw new Rejection('homepage is not an HTML document');
     const parked = detectParked(page.text, { finalUrl: page.url });
     if (parked.parked) throw new Rejection(`parked or for-sale page: ${parked.reasons.join(', ')}`);
     const listingOrigin = final.origin;

@@ -1,4 +1,7 @@
-export { createBulkSubmit, checkAdapter, publicItem, Rejection, LimitError, STAGES, STATES } from './core.js';
+export { createBulkSubmit, checkAdapter, publicItem, isWaiting, applyEdits, Rejection, LimitError, STAGES, STATES } from './core.js';
+export { badgeConfig, badgeHtml, findBacklink } from './badge.js';
+export { shareLinks, shareText, renderShare, shareClientSource, NETWORKS, DEFAULT_NETWORKS, SHARE_STYLES, SHARE_SCRIPT } from './share.js';
+export { renderGuidedPage, renderGuidedWidget } from './guided.js';
 export { parseList, normalizeOrigin, extractCandidates } from './intake.js';
 export { extractMetadata, bestIcon, detectParked, detectAdult, detectNoindex, readManifest, visibleText } from './html.js';
 export { createPageFetcher, isTransient, DEFAULT_USER_AGENT } from './fetch.js';

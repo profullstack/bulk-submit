@@ -118,6 +118,68 @@ claims use `FOR UPDATE SKIP LOCKED`).
 | `GET /api/submit/bulk/:batchId` | `{ total, counts, finished, items: [{ origin, state, stage, stages: { validate, scan, enrich, publish }, reason, url, title, category, favicon, screenshot }] }` |
 | `GET /api/submit/bulk/:batchId?stream=1` | SSE (`Accept: text/event-stream` works too): `batch` (counts), `item` (one changed domain), `done`. |
 
+## Guided flow: one site, five steps
+
+The same engine behind a page for one submitter: **Website, Screenshot, Review, Badge, Live**.
+
+```
+GET  /api/submit/bulk/guided           the page (or renderGuidedWidget() in your own layout)
+POST /api/submit/bulk                  { "url": "https://acme.dev", "review": true }
+GET  /api/submit/bulk/:batchId         items[0].awaiting === "review", items[0].review, guided: { categories, badge }
+POST /api/submit/bulk/:batchId/badge   { verified, reason, html }
+POST /api/submit/bulk/:batchId/review  { name?, shortDescription?, longDescription?, category?, tags? } then it publishes
+GET  /api/submit/bulk/:batchId/shot    the screenshot, when the adapter has no saveImage
+```
+
+With `review: true` a listing stops before publish and waits for its submitter.
+Nothing waits for ever: after `review.holdMs` (30 minutes by default) it publishes
+itself as written. Edits are plain text (links are refused, since they skip the AI
+check), the category must be one of the adapter's, and an edited record carries
+`edited: true`.
+
+The badge is a link back to the directory on the submitter's homepage:
+
+```js
+createBulkSubmit({
+  adapter,
+  badge: { url: 'https://tsbb.dev/', html: (record) => '<a href="https://tsbb.dev/">Listed on tsbb</a>', required: false, dofollow: false },
+  review: { holdMs: 30 * 60_000 },
+});
+```
+
+A verified badge sets `record.badgeVerified` before `upsert`; one verified after
+publish calls the optional `adapter.badgeVerified({ origin, url, record })`.
+`required: true` turns the badge into a condition: no review without it, and every
+submission (bulk ones too) is rejected when the homepage does not carry the link.
+The check reads the HTML the server sends, so a badge added by client-side
+JavaScript is not seen. Without a `badge` option the page has four steps.
+
+In your own layout:
+
+```js
+import { renderGuidedWidget } from '@profullstack/bulk-submit/guided';
+const html = renderGuidedWidget({ action: '/api/submit/bulk', site: 'tsbb.dev', badge: true });
+```
+
+## Share links
+
+The Live step ends with share links, and the same module puts them on any listing
+page. It has no dependencies, so a client component can import it.
+
+```js
+import { shareLinks, renderShare } from '@profullstack/bulk-submit/share';
+
+shareLinks({ url, title, site: 'tsbb.dev' });   // [{ id, label, href }] for your own markup
+renderShare({ url, title, site: 'tsbb.dev' });  // an HTML fragment: links, copy link, native share
+```
+
+Networks, in order: X, Bluesky, W3BS Social (social.w3bs.org), Mastodon, LinkedIn,
+Reddit, Hacker News, Threads, Facebook, Telegram, WhatsApp, email. Pass
+`networks: ['x', 'bluesky', 'w3bs']` to choose. Every link is a plain `<a>`, so it
+works without JavaScript; the script adds copy link, the native share sheet and
+asking which Mastodon server to post from. The default text is
+`"<title>, found on <site>"`.
+
 ## CLI
 
 ```sh
@@ -131,6 +193,9 @@ A bare site URL gets `/api/submit/bulk` appended. One line per finished domain
 on stdout (`--json` for JSONL), a live counter on stderr.
 
 ## MCP
+
+`mcpTools(bulk)` also gives `review_listing`, `verify_badge` and `share_links`;
+`submit_domains` takes `review: true`.
 
 ```js
 import { mcpTools, remoteMcpTools, callTool } from '@profullstack/bulk-submit/mcp';

@@ -17,6 +17,7 @@ import { createReputation } from './reputation.js';
 import { createDefaultAi, describeSite } from './ai.js';
 import { pingIndexNow } from './indexnow.js';
 import { memoryStore } from './store.js';
+import { badgeConfig, badgeHtml, findBacklink } from './badge.js';
 
 export const STAGES = ['validate', 'scan', 'enrich', 'publish'];
 export const STATES = ['queued', 'running', 'done', 'rejected', 'failed'];
@@ -81,6 +82,9 @@ const dataUrl = (shot) => `data:${shot.mime};base64,${Buffer.from(shot.bytes).to
  * @param {number} [opts.maxAttempts]  per domain, transient failures (default 6: 30 s to 8 min apart, ~16 min in all)
  * @param {number} [opts.backoffMs]    first retry delay, doubled each time (default 30 s)
  * @param {number} [opts.pollMs]       worker poll interval (default 1000)
+ * @param {{ holdMs?: number }} [opts.review]  guided submissions wait this long for the submitter, then publish themselves (default 30 min)
+ * @param {{ url: string, host?: string, label?: string, html?: string|((record: object) => string), required?: boolean, dofollow?: boolean }} [opts.badge]
+ *        the backlink badge; `required` rejects a site that does not carry it
  * @param {(e: object) => void} [opts.onEvent]
  * @param {() => number} [opts.now]
  */
@@ -101,6 +105,8 @@ export function createBulkSubmit(opts) {
   const backoffMs = opts.backoffMs ?? 30_000;
   const pollMs = opts.pollMs ?? 1000;
   const leaseMs = opts.leaseMs ?? 5 * 60_000;
+  const holdMs = opts.review?.holdMs ?? 30 * 60_000;
+  const badge = badgeConfig(opts.badge, adapter.name);
   const now = opts.now ?? Date.now;
   const onEvent = opts.onEvent ?? (() => {});
   const listeners = new Map();
@@ -315,7 +321,43 @@ export function createBulkSubmit(opts) {
     return notes.length ? { status: 'flag', reason: `${summary}; ${notes.join('; ')}` } : { status: 'pass', reason: summary };
   }
 
+  /** Read the homepage again and look for the badge. Records the answer on the item. */
+  async function checkBadge(item) {
+    const url = item.data.validate?.finalUrl ?? `${item.origin}/`;
+    const page = await fetcher.page(url);
+    const link = findBacklink(page.text, badge.host, page.url);
+    const verified = link.found && !(badge.dofollow && link.nofollow);
+    const reason = verified ? `link to ${badge.host} found` : link.found ? `the link to ${badge.host} is rel=nofollow` : `no link to ${badge.host} on ${page.url}`;
+    const checks = (item.data.badge?.checks ?? 0) + 1;
+    item.data = { ...item.data, badge: { verified, reason, href: link.href, checks, checkedAt: now() } };
+    if (item.data.record) item.data.record = { ...item.data.record, badgeVerified: verified };
+    return item.data.badge;
+  }
+
+  /** A guided item waits here for its submitter; a required badge is checked here. */
+  async function gate(item) {
+    const hold = item.data.hold;
+    if (hold && !hold.released) {
+      const until = hold.until ?? now() + (hold.ms ?? holdMs);
+      if (!hold.until || now() < until) {
+        item.data = { ...item.data, hold: { ...hold, until } };
+        await save(item, { data: item.data });
+        return { wait: true, until, reason: 'waiting for the submitter to review' };
+      }
+      item.data = { ...item.data, hold: { ...hold, released: now(), auto: true } };
+      await save(item, { data: item.data });
+    }
+    if (badge?.required && !item.data.badge?.verified) {
+      const b = await checkBadge(item);
+      await save(item, { data: item.data });
+      if (!b.verified) throw new Rejection(`badge required: ${b.reason}`);
+    }
+    return null;
+  }
+
   async function publish(item) {
+    const waiting = await gate(item);
+    if (waiting) return waiting;
     const record = item.data.record;
     const res = await adapter.upsert(record);
     const url = res?.url;
@@ -340,6 +382,11 @@ export function createBulkSubmit(opts) {
       await setStage(item, stage, 'running');
       try {
         const r = await RUN[stage](item);
+        if (r.wait) {
+          await setStage(item, stage, 'review', r.reason);
+          await save(item, { state: 'queued', nextAt: r.until, leaseUntil: 0, reason: null });
+          return item;
+        }
         await setStage(item, stage, r.status, r.reason);
       } catch (err) {
         if (err instanceof Rejection) {
@@ -388,6 +435,15 @@ export function createBulkSubmit(opts) {
     }
   }
 
+  async function guidedInfo(items) {
+    const record = items[0]?.data?.record ?? null;
+    return {
+      categories: await categories().catch(() => []),
+      holdMinutes: Math.round(holdMs / 60_000),
+      badge: badge ? { required: badge.required, host: badge.host, html: badgeHtml(badge, record) } : null,
+    };
+  }
+
   return {
     adapter,
     store,
@@ -419,7 +475,7 @@ export function createBulkSubmit(opts) {
       }
       const batchId = id('b');
       const t = now();
-      const batch = { id: batchId, account, ip, createdAt: t, total: origins.length, rejected: parsed.rejected.slice(0, 500), meta: { duplicates: parsed.duplicates, truncated: parsed.truncated + overCap, ...(who.meta ?? {}) } };
+      const batch = { id: batchId, account, ip, createdAt: t, total: origins.length, rejected: parsed.rejected.slice(0, 500), meta: { duplicates: parsed.duplicates, truncated: parsed.truncated + overCap, ...(who.review ? { review: true } : {}), ...(who.meta ?? {}) } };
       const items = origins.map((o, seq) => ({
         id: `${batchId}_${seq}`,
         batchId,
@@ -429,7 +485,7 @@ export function createBulkSubmit(opts) {
         state: 'queued',
         stage: null,
         stages: {},
-        data: {},
+        data: who.review ? { hold: { ms: holdMs } } : {},
         attempts: 0,
         nextAt: t,
         leaseUntil: 0,
@@ -463,8 +519,62 @@ export function createBulkSubmit(opts) {
         duplicates: batch.meta?.duplicates ?? 0,
         truncated: batch.meta?.truncated ?? 0,
         items: items.map(publicItem),
+        ...(batch.meta?.review ? { guided: await guidedInfo(items) } : {}),
       };
     },
+
+    /**
+     * The submitter's review of a held listing: optional edits, then publish.
+     * @param {string} batchId
+     * @param {{ name?: string, shortDescription?: string, longDescription?: string, category?: string, tags?: string[]|string }} [edits]
+     * @param {{ seq?: number }} [o]
+     */
+    async review(batchId, edits = {}, o = {}) {
+      const item = await store.getItem(`${batchId}_${o.seq ?? 0}`);
+      if (!item) throw new LimitError('no such submission', 404);
+      if (!isWaiting(item)) throw new LimitError(item.state === 'done' ? 'already published' : 'not ready for review yet', 409);
+      const record = applyEdits(item.data.record, edits, await categories());
+      if (badge?.required && !item.data.badge?.verified) throw new LimitError('add the badge to your homepage and verify it first', 409);
+      const t = now();
+      item.data = { ...item.data, record, hold: { ...item.data.hold, released: t } };
+      await save(item, { data: item.data, nextAt: t });
+      if (timer) setImmediate(() => tick().catch(() => {}));
+      return publicItem(item);
+    },
+
+    /**
+     * Look for the badge on the submitter's homepage. Works while the listing is held and after it is live.
+     * @param {string} batchId
+     * @param {{ seq?: number }} [o]
+     */
+    async verifyBadge(batchId, o = {}) {
+      if (!badge) throw new LimitError('this site has no badge', 404);
+      const item = await store.getItem(`${batchId}_${o.seq ?? 0}`);
+      if (!item) throw new LimitError('no such submission', 404);
+      if (!item.data?.record || (item.state !== 'done' && !isWaiting(item))) throw new LimitError('not ready yet', 409);
+      if ((item.data.badge?.checks ?? 0) >= badge.maxChecks) throw new LimitError('too many badge checks for this submission', 429, { retryAfter: 3600 });
+      const was = Boolean(item.data.badge?.verified);
+      let b;
+      try {
+        b = await checkBadge(item);
+      } catch (err) {
+        throw new LimitError(`could not read your homepage: ${err?.message ?? err}`, 502);
+      }
+      await save(item, { data: item.data });
+      if (b.verified && !was && item.state === 'done' && typeof adapter.badgeVerified === 'function') {
+        await adapter.badgeVerified({ origin: item.data.record.origin, url: item.url, record: item.data.record });
+      }
+      return { verified: b.verified, reason: b.reason, href: b.href, html: badgeHtml(badge, item.data.record) };
+    },
+
+    /** The bytes of a screenshot that was kept inline (no adapter.saveImage), for the review step. */
+    async shot(batchId, o = {}) {
+      const item = await store.getItem(`${batchId}_${o.seq ?? 0}`);
+      const m = /^data:([^;]+);base64,(.+)$/s.exec(item?.data?.record?.screenshots?.desktop?.url ?? '');
+      return m ? { mime: m[1], bytes: Buffer.from(m[2], 'base64') } : null;
+    },
+
+    badge,
 
     /** In-process push of item changes for one batch. Returns an unsubscribe function. */
     subscribe(batchId, fn) {
@@ -513,6 +623,53 @@ export function createBulkSubmit(opts) {
   };
 }
 
+/** Is this item held for its submitter? */
+export function isWaiting(i) {
+  return i?.state === 'queued' && i.stages?.publish?.status === 'review' && Boolean(i.data?.hold) && !i.data.hold.released;
+}
+
+const EDIT_MAX = { name: 80, shortDescription: 200, longDescription: 2000 };
+const tidy = (v, max) =>
+  String(v ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+/**
+ * A submitter's edits on top of the generated record. Text only: links are refused,
+ * because this text skips the AI check the generated text went through.
+ */
+export function applyEdits(record, edits, categories) {
+  const out = { ...record };
+  let changed = false;
+  for (const [k, max] of Object.entries(EDIT_MAX)) {
+    if (edits?.[k] == null) continue;
+    const v = tidy(edits[k], max);
+    if (!v) throw new LimitError(`${k} cannot be empty`, 400);
+    if (/https?:\/\/|www\./i.test(v)) throw new LimitError(`${k} cannot contain links`, 400);
+    if (v !== out[k]) changed = true;
+    out[k] = v;
+  }
+  if (edits?.category != null) {
+    const want = String(edits.category).trim().toLowerCase();
+    const hit = categories.find((c) => c.toLowerCase() === want);
+    if (!hit) throw new LimitError(`unknown category: ${tidy(edits.category, 60)}`, 400);
+    if (hit !== out.category) changed = true;
+    out.category = hit;
+  }
+  if (edits?.tags != null) {
+    const list = (Array.isArray(edits.tags) ? edits.tags : String(edits.tags).split(','))
+      .map((t) => tidy(t, 30).toLowerCase())
+      .filter((t) => t && !/https?:|www\./.test(t));
+    out.tags = [...new Set(list)].slice(0, 8);
+    changed = true;
+  }
+  if (changed) out.edited = true;
+  return out;
+}
+
 /** What the status API shows per domain: no raw HTML, no data: URLs. */
 export function publicItem(i) {
   const rec = i.data?.record;
@@ -532,6 +689,15 @@ export function publicItem(i) {
     category: rec?.category ?? null,
     favicon: rec?.favicon ?? null,
     screenshot: shot && !shot.startsWith('data:') ? shot : null,
+    ...(i.data?.hold
+      ? {
+          awaiting: isWaiting(i) ? 'review' : null,
+          holdUntil: i.data.hold.until ? new Date(i.data.hold.until).toISOString() : null,
+          inlineShot: Boolean(shot && shot.startsWith('data:')),
+          review: rec ? { name: rec.name, shortDescription: rec.shortDescription, longDescription: rec.longDescription, category: rec.category, tags: rec.tags ?? [] } : null,
+        }
+      : {}),
+    ...(i.data?.badge ? { badge: { verified: Boolean(i.data.badge.verified), reason: i.data.badge.reason ?? null } } : {}),
     updatedAt: new Date(i.updatedAt).toISOString(),
   };
 }

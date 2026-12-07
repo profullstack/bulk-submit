@@ -12,6 +12,7 @@
  *   POST {base}/{batchId}/review  JSON edits (or {}): publish the held listing
  *   POST {base}/{batchId}/badge   look for the backlink badge on the submitter's homepage
  *   GET  {base}/{batchId}/shot    the screenshot, when the adapter has no saveImage
+ *   POST {base}/{batchId}/withdraw  cancel a submission that has not been published
  */
 import { LimitError } from './core.js';
 import { renderPage } from './ui.js';
@@ -124,7 +125,7 @@ export function createHandler(bulk, opts = {}) {
     }
 
     // Per-submission actions of the guided flow. The batch id is the capability.
-    const sub = /^([\w-]{3,64})\/(review|badge|shot)$/.exec(rest);
+    const sub = /^([\w-]{3,64})\/(review|badge|shot|withdraw)$/.exec(rest);
     if (sub) {
       const [, batchId, what] = sub;
       if (what === 'shot') {
@@ -137,6 +138,7 @@ export function createHandler(bulk, opts = {}) {
       if (!(await identify(request))) return json({ error: 'unauthorized', detail: 'sign in to submit' }, 401);
       try {
         if (what === 'badge') return json(await bulk.verifyBadge(batchId));
+        if (what === 'withdraw') return json(await bulk.withdraw(batchId));
         const body = /application\/json/i.test(request.headers.get('content-type') ?? '') ? await request.json().catch(() => null) : {};
         if (body == null || typeof body !== 'object') return json({ error: 'bad_request', detail: 'send a JSON object of edits, or {}' }, 400);
         return json(await bulk.review(batchId, body));

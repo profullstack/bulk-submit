@@ -60,6 +60,25 @@ describe('guided flow: hold, review, publish', () => {
     expect(adapter.listed.get('https://acme.dev').edited).toBeUndefined();
   });
 
+  it('withdraws a held listing so it is never published, and refuses a published one', async () => {
+    const { bulk, adapter } = make();
+    const { batchId } = await bulk.submit('acme.dev', { review: true });
+    await settle(bulk, batchId, (i) => i.awaiting === 'review');
+    const h = createHandler(bulk, { worker: false });
+    const res = await h(new Request(`https://s.test/api/submit/bulk/${batchId}/withdraw`, { method: 'POST' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ state: 'rejected', reason: 'withdrawn' });
+    for (let i = 0; i < 5; i++) await bulk.tick();
+    expect(adapter.listed.size).toBe(0);
+    expect((await bulk.status(batchId)).finished).toBe(true);
+    await expect(bulk.review(batchId)).rejects.toMatchObject({ status: 409 });
+
+    const second = await bulk.submit('acme.dev');
+    await bulk.drain();
+    await expect(bulk.withdraw(second.batchId)).rejects.toMatchObject({ status: 409 });
+    await expect(bulk.withdraw('b_missing')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('leaves an ordinary bulk submission alone', async () => {
     const { bulk, adapter } = make();
     const { batchId } = await bulk.submit('acme.dev');

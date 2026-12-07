@@ -129,6 +129,7 @@ GET  /api/submit/bulk/:batchId         items[0].awaiting === "review", items[0].
 POST /api/submit/bulk/:batchId/badge   { verified, reason, html }
 POST /api/submit/bulk/:batchId/review  { name?, shortDescription?, longDescription?, category?, tags? } then it publishes
 GET  /api/submit/bulk/:batchId/shot    the screenshot, when the adapter has no saveImage
+POST /api/submit/bulk/:batchId/withdraw  cancel it before it is published (also bulk.withdraw())
 ```
 
 With `review: true` a listing stops before publish and waits for its submitter.

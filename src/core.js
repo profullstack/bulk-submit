@@ -543,6 +543,24 @@ export function createBulkSubmit(opts) {
     },
 
     /**
+     * Cancel a submission that has not been published: it stops where it is and is never listed.
+     * Works on a held listing and on anything still queued; a running or finished item is refused (409).
+     * @param {string} batchId
+     * @param {{ seq?: number, reason?: string }} [o]
+     */
+    async withdraw(batchId, o = {}) {
+      const item = await store.getItem(`${batchId}_${o.seq ?? 0}`);
+      if (!item) throw new LimitError('no such submission', 404);
+      if (item.state !== 'queued') throw new LimitError(item.state === 'done' ? 'already published' : `cannot withdraw a ${item.state} submission`, 409);
+      const reason = `withdrawn${o.reason ? `: ${String(o.reason).slice(0, 200)}` : ''}`;
+      const stage = item.stage ?? 'validate';
+      const stages = { ...item.stages, [stage]: { status: 'fail', reason, at: now() } };
+      await save(item, { state: 'rejected', reason, stages, leaseUntil: 0 });
+      pages.delete(item.id);
+      return publicItem(item);
+    },
+
+    /**
      * Look for the badge on the submitter's homepage. Works while the listing is held and after it is live.
      * @param {string} batchId
      * @param {{ seq?: number }} [o]

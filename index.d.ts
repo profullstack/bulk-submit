@@ -315,6 +315,8 @@ export interface BulkSubmit {
   submit(blob: unknown, who?: Who & { meta?: object; review?: boolean }): Promise<SubmitResult>;
   /** Publish a held listing, with optional edits. Throws LimitError (404, 409, 400). */
   review(batchId: string, edits?: ReviewEdits, opts?: { seq?: number }): Promise<PublicItem>;
+  /** Cancel a queued or held submission so it is never listed. Throws LimitError (404, 409). */
+  withdraw(batchId: string, opts?: { seq?: number; reason?: string }): Promise<PublicItem>;
   /** Look for the backlink badge on the submitter's homepage. */
   verifyBadge(batchId: string, opts?: { seq?: number }): Promise<{ verified: boolean; reason: string; href: string | null; html: string }>;
   /** A screenshot kept inline (no adapter.saveImage). */

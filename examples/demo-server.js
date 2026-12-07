@@ -18,6 +18,8 @@ const bulk = createBulkSubmit({
       return { url: `http://127.0.0.1:${port}/sites/${r.host}` };
     },
   },
+  // The guided page is at /api/submit/bulk/guided. BADGE_URL=https://www.iana.org/ makes example.com pass the badge check.
+  badge: { url: process.env.BADGE_URL ?? 'https://demo.directory/' },
   ai: process.env.FAKE_AI ? { generateObject: async (req) => ({ object: req.schema({ short: 'Demo.', long: 'Demo listing.', category: 'Reference', tags: ['demo'], quality: 60, spam: false }), provider: 'fake', model: 'fake' }) } : undefined,
 });
 const handle = fetchHandler(bulk);

@@ -58,7 +58,7 @@ describe('MCP tools', () => {
   it('submit_domains then batch_status', async () => {
     const bulk = make();
     const tools = mcpTools(bulk);
-    expect(tools.map((t) => t.name)).toEqual(['submit_domains', 'batch_status']);
+    expect(tools.map((t) => t.name).slice(0, 2)).toEqual(['submit_domains', 'batch_status']);
     const sub = await callTool(tools, 'submit_domains', { domains: ['acme.dev'] }, { ip: '1.2.3.4' });
     const { batchId } = JSON.parse(sub.content[0].text);
     await bulk.drain();

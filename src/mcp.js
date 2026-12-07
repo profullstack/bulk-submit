@@ -9,14 +9,44 @@
  * JSON-RPC loop), or with the SDK through its low-level request handlers.
  */
 
+import { shareLinks } from './share.js';
+
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] });
 const fail = (msg) => ({ content: [{ type: 'text', text: msg }], isError: true });
 
 export const TOOL_SCHEMAS = {
   submit_domains: {
     type: 'object',
-    properties: { domains: { description: 'Domains or URLs: newline/comma/space separated text, or an array of strings.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] } },
+    properties: {
+      domains: { description: 'Domains or URLs: newline/comma/space separated text, or an array of strings.', anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+      review: { type: 'boolean', description: 'Hold each listing before publish so it can be read and edited with review_listing. A held listing publishes itself when the hold runs out.' },
+    },
     required: ['domains'],
+    additionalProperties: false,
+  },
+  review_listing: {
+    type: 'object',
+    properties: {
+      batchId: { type: 'string', description: 'The id submit_domains returned (submitted with review: true).' },
+      name: { type: 'string' },
+      shortDescription: { type: 'string', description: 'One line, up to 200 characters, no links.' },
+      longDescription: { type: 'string', description: 'Up to 2000 characters, no links.' },
+      category: { type: 'string', description: 'One of the site categories.' },
+      tags: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['batchId'],
+    additionalProperties: false,
+  },
+  verify_badge: {
+    type: 'object',
+    properties: { batchId: { type: 'string', description: 'The id submit_domains returned.' } },
+    required: ['batchId'],
+    additionalProperties: false,
+  },
+  share_links: {
+    type: 'object',
+    properties: { url: { type: 'string', description: 'The listing URL to share.' }, title: { type: 'string' }, text: { type: 'string', description: 'The post text; default "<title>, found on <site>".' } },
+    required: ['url'],
     additionalProperties: false,
   },
   batch_status: {
@@ -50,7 +80,7 @@ export function mcpTools(bulk, opts = {}) {
         if (!who) return fail('not allowed: sign in first');
         bulk.start();
         try {
-          const r = await bulk.submit(args?.domains, who);
+          const r = await bulk.submit(args?.domains, { ...who, review: Boolean(args?.review) });
           return text({ batchId: r.batchId, accepted: r.accepted, duplicates: r.duplicates, truncated: r.truncated, rejected: r.rejected.slice(0, 50) });
         } catch (err) {
           return fail(err?.message ?? String(err));
@@ -64,6 +94,45 @@ export function mcpTools(bulk, opts = {}) {
       async handler(args) {
         const s = await bulk.status(String(args?.batchId ?? ''));
         return s ? text(summarize(s, args?.full)) : fail('no such batch');
+      },
+    },
+    {
+      name: 'review_listing',
+      description: `Publish a ${site} listing that was submitted with review: true, with optional edits to its name, descriptions, category and tags. batch_status shows the generated text first.`,
+      inputSchema: TOOL_SCHEMAS.review_listing,
+      async handler(args, ctx) {
+        if (opts.identify && !(await opts.identify(ctx))) return fail('not allowed: sign in first');
+        const { batchId, ...edits } = args ?? {};
+        try {
+          return text(await bulk.review(String(batchId ?? ''), edits));
+        } catch (err) {
+          return fail(err?.message ?? String(err));
+        }
+      },
+    },
+    {
+      name: 'verify_badge',
+      description: `Check that the submitted site's homepage links back to ${site} (the listing badge). Returns the snippet to add when it does not.`,
+      inputSchema: TOOL_SCHEMAS.verify_badge,
+      async handler(args, ctx) {
+        if (opts.identify && !(await opts.identify(ctx))) return fail('not allowed: sign in first');
+        try {
+          return text(await bulk.verifyBadge(String(args?.batchId ?? '')));
+        } catch (err) {
+          return fail(err?.message ?? String(err));
+        }
+      },
+    },
+    {
+      name: 'share_links',
+      description: `Links that open a ready-to-post share of a ${site} listing on X, Bluesky, W3BS Social, Mastodon, LinkedIn, Reddit, Hacker News and others. Nothing is posted.`,
+      inputSchema: TOOL_SCHEMAS.share_links,
+      async handler(args) {
+        try {
+          return text(shareLinks({ url: String(args?.url ?? ''), title: args?.title, text: args?.text, site }));
+        } catch (err) {
+          return fail(err?.message ?? String(err));
+        }
       },
     },
   ];

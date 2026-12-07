@@ -16,6 +16,8 @@ export interface SiteAdapter {
   upsert(record: ListingRecord): { url: string } | Promise<{ url: string }>;
   /** Optional: store a screenshot and return its URL. Without it screenshots are data: URLs in the record. */
   saveImage?(img: { origin: string; kind: 'screenshot' | 'screenshot-og'; bytes: Uint8Array; mime: string; width: number; height: number }): string | null | Promise<string | null>;
+  /** Optional: the badge was found on a site that is already listed (record.badgeVerified covers the rest). */
+  badgeVerified?(e: { origin: string; url: string | null; record: ListingRecord }): void | Promise<void>;
   policy?: {
     /** Default 'reject'. */
     adult?: 'reject' | 'flag' | 'allow';
@@ -78,6 +80,10 @@ export interface ListingRecord {
   flags: string[];
   ai: { provider: string; model: string };
   batchId: string;
+  /** The homepage links back to the directory (set when a badge is configured and was checked). */
+  badgeVerified?: boolean;
+  /** The submitter changed the generated text in the review step. */
+  edited?: boolean;
   submittedBy: { account: string | null; ip: string | null };
   submittedAt: string;
 }
@@ -104,6 +110,13 @@ export interface PublicItem {
   favicon: string | null;
   screenshot: string | null;
   updatedAt: string;
+  /** Guided submissions only: 'review' while the listing waits for its submitter. */
+  awaiting?: 'review' | null;
+  holdUntil?: string | null;
+  /** The screenshot is served at {base}/{batchId}/shot. */
+  inlineShot?: boolean;
+  review?: { name: string; shortDescription: string; longDescription: string; category: string; tags: string[] } | null;
+  badge?: { verified: boolean; reason: string | null };
 }
 
 export interface BatchStatus {
@@ -219,14 +232,94 @@ export interface BulkSubmitOptions {
   leaseMs?: number;
   onEvent?: (e: { type: string; [k: string]: unknown }) => void;
   now?: () => number;
+  /** Guided submissions wait this long for the submitter, then publish themselves (default 30 min). */
+  review?: { holdMs?: number };
+  /** The backlink badge. `required` rejects a site that does not carry it. */
+  badge?: BadgeOptions;
 }
+
+export interface BadgeOptions {
+  /** The directory homepage the badge links to. */
+  url?: string;
+  /** The host a backlink must point at; default: the host of `url`. Subdomains count. */
+  host?: string;
+  label?: string;
+  /** The snippet to paste; default a plain text link. */
+  html?: string | ((record: ListingRecord | null) => string);
+  /** Reject a site without the badge (default false: the badge only marks a listing verified). */
+  required?: boolean;
+  /** A rel=nofollow link does not count (default false). */
+  dofollow?: boolean;
+  /** Homepage reads per submission (default 30). */
+  maxChecks?: number;
+}
+
+export interface ReviewEdits {
+  name?: string;
+  shortDescription?: string;
+  longDescription?: string;
+  category?: string;
+  tags?: string[] | string;
+}
+
+export interface ShareOptions {
+  url: string;
+  title?: string;
+  /** The post text; default "<title>, found on <site>". */
+  text?: string;
+  site?: string;
+  /** Ids from NETWORKS, in order; default DEFAULT_NETWORKS. */
+  networks?: string[];
+  /** Mastodon server for the plain link (the script asks the visitor). */
+  mastodon?: string;
+}
+export interface ShareLink {
+  id: string;
+  label: string;
+  href: string;
+}
+export declare const NETWORKS: Record<string, { label: string; href(o: { url: string; title: string; text: string; mastodon?: string }): string }>;
+export declare const DEFAULT_NETWORKS: string[];
+export declare const SHARE_STYLES: string;
+export declare const SHARE_SCRIPT: string;
+export declare function shareText(o: { title?: string; site?: string; text?: string }): string;
+export declare function shareLinks(o: ShareOptions): ShareLink[];
+export declare function renderShare(o: ShareOptions & { label?: string | false; copy?: boolean; native?: boolean; nonce?: string; styles?: boolean; script?: boolean }): string;
+export declare function shareClientSource(): string;
+export declare function findBacklink(html: string, host: string, baseUrl?: string): { found: boolean; href: string | null; nofollow: boolean };
+export declare function isWaiting(item: object): boolean;
+export declare function applyEdits<T extends object>(record: T, edits: ReviewEdits, categories: string[]): T & { edited?: boolean };
+export interface GuidedOptions {
+  action?: string;
+  site?: string;
+  /** false hides the Badge step. */
+  badge?: boolean;
+  title?: string;
+  intro?: string;
+  placeholder?: string;
+  rules?: string;
+  nonce?: string;
+  pageTitle?: string;
+  head?: string;
+  lang?: string;
+}
+export declare function renderGuidedWidget(o?: GuidedOptions): string;
+export declare function renderGuidedPage(o?: GuidedOptions): string;
 
 export interface BulkSubmit {
   readonly adapter: SiteAdapter;
   readonly store: Store;
   readonly policy: Required<NonNullable<SiteAdapter['policy']>>;
   readonly limits: Required<Limits>;
-  submit(blob: unknown, who?: Who & { meta?: object }): Promise<SubmitResult>;
+  /** `review: true` holds each listing before publish until review() is called or the hold runs out. */
+  submit(blob: unknown, who?: Who & { meta?: object; review?: boolean }): Promise<SubmitResult>;
+  /** Publish a held listing, with optional edits. Throws LimitError (404, 409, 400). */
+  review(batchId: string, edits?: ReviewEdits, opts?: { seq?: number }): Promise<PublicItem>;
+  /** Look for the backlink badge on the submitter's homepage. */
+  verifyBadge(batchId: string, opts?: { seq?: number }): Promise<{ verified: boolean; reason: string; href: string | null; html: string }>;
+  /** A screenshot kept inline (no adapter.saveImage). */
+  shot(batchId: string, opts?: { seq?: number }): Promise<{ mime: string; bytes: Uint8Array } | null>;
+  readonly badge: { url: string; host: string; label: string; required: boolean; dofollow: boolean } | null;
   status(batchId: string): Promise<BatchStatus | null>;
   subscribe(batchId: string, fn: (item: object) => void): () => void;
   tick(): Promise<number>;

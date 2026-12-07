@@ -68,7 +68,13 @@ export function shareLinks(o = {}) {
  * builders as shareLinks(), for a page that only learns the URL in the browser.
  */
 export function shareClientSource() {
-  const nets = DEFAULT_NETWORKS.map((id) => `${JSON.stringify(id)}:{label:${JSON.stringify(NETWORKS[id].label)},href:${NETWORKS[id].href.toString()}}`).join(',');
+  // A string literal that is safe inside <script>: no "<" (so no </script> or <!--) and no raw line separators.
+  const lit = (v) =>
+    JSON.stringify(String(v))
+      .replace(/</g, '\\u003c')
+      .split(String.fromCharCode(0x2028)).join('\\u2028')
+      .split(String.fromCharCode(0x2029)).join('\\u2029');
+  const nets = DEFAULT_NETWORKS.map((id) => `${lit(id)}:{label:${lit(NETWORKS[id].label)},href:${NETWORKS[id].href.toString()}}`).join(',');
   return `const pfShareLinks=(()=>{const q=${q.toString()};const joined=${joined.toString()};const N={${nets}};return o=>Object.keys(N).map(id=>({id,label:N[id].label,href:N[id].href(o)}))})();`;
 }
 

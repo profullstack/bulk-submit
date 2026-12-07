@@ -32,6 +32,23 @@ export function badgeHtml(cfg, record) {
 }
 
 /**
+ * Drop HTML comments in one pass (no regex, so no backtracking on hostile input).
+ * An unclosed comment swallows the rest of the page, as it does in a browser.
+ */
+export function stripComments(html) {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf('<!--', at);
+    if (open === -1) return out + html.slice(at);
+    out += html.slice(at, open);
+    const close = html.indexOf('-->', open + 4);
+    if (close === -1) return out;
+    at = close + 3;
+  }
+}
+
+/**
  * Find a link to `host` (or a subdomain of it) in a page.
  * @returns {{ found: boolean, href: string|null, nofollow: boolean }}
  */
@@ -39,7 +56,7 @@ export function findBacklink(html, host, baseUrl) {
   const want = bare(host);
   let hit = null;
   // Comments out first: a commented-out badge is not a badge.
-  const text = String(html ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const text = stripComments(String(html ?? ''));
   for (const m of text.matchAll(/<a\b([^>]*)>/gi)) {
     const attrs = m[1];
     const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(attrs);

@@ -629,11 +629,33 @@ export function isWaiting(i) {
 }
 
 const EDIT_MAX = { name: 80, shortDescription: 200, longDescription: 2000 };
+
+/** Tags out in one pass (no regex, so no backtracking); a stray "<" or ">" becomes a space. */
+function stripTags(s) {
+  let out = '';
+  let at = 0;
+  let closed = false;
+  for (;;) {
+    const open = s.indexOf('<', at);
+    if (open === -1) break;
+    out += `${s.slice(at, open)} `;
+    // Once no ">" is left, none will be: stop looking, so the scan stays one pass.
+    const close = closed ? -1 : s.indexOf('>', open + 1);
+    if (close === -1) {
+      closed = true;
+      at = open + 1;
+      continue;
+    }
+    at = close + 1;
+  }
+  return (out + s.slice(at)).replaceAll('>', ' ');
+}
+
+/** Plain one-line text, capped. The input is cut first so nothing below sees more than a few KB. */
 const tidy = (v, max) =>
-  String(v ?? '')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
+  stripTags(String(v ?? '').slice(0, max * 8))
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/ {2,}/g, ' ')
     .trim()
     .slice(0, max);
 

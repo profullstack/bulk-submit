@@ -1,3 +1,4 @@
+import { Script, runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdits, createBulkSubmit, LimitError } from '../src/core.js';
 import { createHandler } from '../src/http.js';
@@ -76,6 +77,10 @@ describe('badge', () => {
     expect(findBacklink('<a href=https://www.test.dir/x>x</a>', 'test.dir').found).toBe(true);
     expect(findBacklink('<a href="https://sub.test.dir/">x</a>', 'test.dir').found).toBe(true);
     expect(findBacklink(`<!-- ${BADGE} -->`, 'test.dir').found).toBe(false);
+    expect(findBacklink(`<!-- a --><!-- unclosed ${BADGE}`, 'test.dir').found).toBe(false);
+    expect(findBacklink(`<!-- a -->${BADGE}<!-- b -->`, 'test.dir').found).toBe(true);
+    // Hostile input stays linear: 200k unclosed comment openers return at once.
+    expect(findBacklink('<!--'.repeat(200_000), 'test.dir').found).toBe(false);
     expect(findBacklink('<a href="https://nottest.dir/">x</a><a href="https://evil.example/?u=test.dir">y</a>', 'test.dir').found).toBe(false);
     expect(findBacklink('<a rel="nofollow noopener" href="https://test.dir/">x</a>', 'test.dir')).toMatchObject({ found: true, nofollow: true });
   });
@@ -190,16 +195,20 @@ describe('share links', () => {
   });
 
   it('the browser builders give the same links as the server ones', () => {
-    const pfShareLinks = new Function(`${shareClientSource()};return pfShareLinks`)();
-    const text = 'Acme & Co, found on test.dir';
-    expect(pfShareLinks({ url: o.url, title: o.title, text })).toEqual(shareLinks(o));
+    const source = shareClientSource();
+    expect(source).not.toContain('<');
+    const sandbox = { encodeURIComponent, out: null };
+    runInNewContext(`${source};out=JSON.stringify(pfShareLinks(${JSON.stringify({ url: o.url, title: o.title, text: 'Acme & Co, found on test.dir' })}))`, sandbox);
+    expect(JSON.parse(sandbox.out)).toEqual(shareLinks(o));
   });
 
   it('the guided page script parses, with and without the badge step', () => {
     for (const badge of [true, false]) {
       const html = renderGuidedWidget({ site: 'test.dir', badge });
-      const script = /<script>([\s\S]*?)<\/script>/.exec(html)[1];
-      expect(() => new Function(script)).not.toThrow();
+      // The page script is the last <script> in the fragment; compile it without running it.
+      const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
+      expect(script).toContain('pfShareLinks');
+      expect(() => new Script(script)).not.toThrow();
       expect(html.includes('data-step="badge"')).toBe(badge);
       // type=url makes the browser refuse a bare "acme.dev" before the script can add https://
       expect(html).toMatch(/<input type="text" name="url"/);
@@ -212,5 +221,11 @@ describe('applyEdits', () => {
     const rec = { name: 'A', shortDescription: 'S', longDescription: 'L', category: 'Games', tags: ['x'] };
     expect(applyEdits(rec, {}, CATEGORIES)).toEqual(rec);
     expect(() => applyEdits(rec, { name: '  ' }, CATEGORIES)).toThrow(LimitError);
+  });
+  it('strips tags and control characters in one pass, whatever the input', () => {
+    const rec = { name: 'A', shortDescription: 'S', longDescription: 'L', category: 'Games', tags: [] };
+    expect(applyEdits(rec, { name: 'Acme <b>Builder</b>\tPro <img src=x onerror=1>' }, CATEGORIES).name).toBe('Acme Builder Pro');
+    expect(applyEdits(rec, { name: 'a < b > c' }, CATEGORIES).name).toBe('a c');
+    expect(applyEdits(rec, { name: `ok ${'<'.repeat(500_000)}` }, CATEGORIES).name).toBe('ok');
   });
 });
